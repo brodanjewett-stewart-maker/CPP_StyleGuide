@@ -1,0 +1,109 @@
+# =============================================================================
+# Standard CMakeLists.txt template
+# <...> = value that varies per project. [ ... ] = optional section.
+# =============================================================================
+
+cmake_minimum_required(VERSION <min_cmake_version>)   # 3.24+ if any dep uses FIND_PACKAGE_ARGS
+project(<ProjectName> VERSION <major.minor.patch>)
+
+set(CMAKE_CXX_STANDARD <cxx_standard>)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(FetchContent)
+
+
+# -----------------------------------------------------------------------------
+# [ Build options for a dependency: set BEFORE fetching it ]
+# -----------------------------------------------------------------------------
+set(<DEP_OPTION> <ON|OFF> CACHE BOOL "" FORCE)
+
+if(<PLATFORM>)                                        # e.g. WIN32
+  set(<PLATFORM_DEP_OPTION> <ON|OFF> CACHE BOOL "" FORCE)
+endif()
+
+
+# -----------------------------------------------------------------------------
+# Dependencies
+# -----------------------------------------------------------------------------
+FetchContent_Declare(<DepName>
+  GIT_REPOSITORY <repo_url>                           # https://... or git@github.com:<Org>/<Repo>.git
+  GIT_TAG        <tag_or_branch>
+  [GIT_SHALLOW   TRUE]
+  [FIND_PACKAGE_ARGS]                                 # use an installed copy if one is found
+)
+# ...one FetchContent_Declare per dependency...
+
+FetchContent_MakeAvailable(<DepName> [<DepName2> ...])
+
+# [ Header-only dep with no CMake target of its own: wrap it ]
+if(NOT TARGET <dep_namespace>::<dep_target>)
+  add_library(<dep_target> INTERFACE)
+  add_library(<dep_namespace>::<dep_target> ALIAS <dep_target>)
+  target_include_directories(<dep_target> INTERFACE ${<DepName>_SOURCE_DIR})
+endif()
+
+# [ System packages ]
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(<PKG_PREFIX> REQUIRED IMPORTED_TARGET <pkg_module> [<pkg_module2> ...])
+
+
+# -----------------------------------------------------------------------------
+# Library (header-only / INTERFACE)
+# -----------------------------------------------------------------------------
+add_library(<LibName> INTERFACE)
+add_library(<LibName>::<LibName> ALIAS <LibName>)
+target_include_directories(<LibName> INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/<include_subdir>>
+    [$<INSTALL_INTERFACE:include/<LibName>>]
+)
+target_compile_features(<LibName> INTERFACE cxx_std_<cxx_standard>)
+target_link_libraries(<LibName> INTERFACE
+    <Dep>::<Dep>
+    # ...
+)
+
+if(<PLATFORM>)                                        # e.g. WIN32 -> ws2_32
+  target_link_libraries(<LibName> INTERFACE <platform_lib>)
+endif()
+
+
+# -----------------------------------------------------------------------------
+# Executable: only when this project is built directly, not when fetched
+# (an application project can drop the if() and build it unconditionally)
+# -----------------------------------------------------------------------------
+if(PROJECT_IS_TOP_LEVEL)
+  add_executable(<ExeName>)
+  target_sources(<ExeName>
+    PRIVATE
+      <src/main_file.cpp>
+  )
+  target_link_libraries(<ExeName> PRIVATE
+      <LibName>::<LibName>
+      <Dep>::<Dep>
+      [PkgConfig::<PKG_PREFIX>]
+  )
+  target_include_directories(<ExeName> PRIVATE
+      [${<DepName>_SOURCE_DIR}/<include_subdir>]
+  )
+
+  if(<PLATFORM>)
+    target_compile_definitions(<ExeName> PRIVATE <DEFINE> [<DEFINE2> ...])
+    target_link_options(<ExeName> PRIVATE <link_option>)
+  endif()
+endif()
+
+
+# -----------------------------------------------------------------------------
+# [ Install / export, so other projects can find_package(<LibName>) ]
+# -----------------------------------------------------------------------------
+install(TARGETS <LibName> EXPORT <LibName>Config)
+install(DIRECTORY <include_subdir>/ DESTINATION include/<LibName>
+    FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
+    PATTERN "build" EXCLUDE
+    PATTERN ".git"  EXCLUDE
+)
+install(EXPORT <LibName>Config
+    NAMESPACE   <LibName>::
+    DESTINATION share/cmake/<LibName>
+)
